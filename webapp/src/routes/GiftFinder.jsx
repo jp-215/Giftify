@@ -168,10 +168,10 @@ function GiftFinder() {
                       <SignalCard icon={Sparkles} label="Content / vibe" tint="text-secondary" items={profile.contentVibes} />
                     </div>
 
-                    <h3 className="mt-8 text-2xl font-bold text-foreground flex items-center gap-2"><Gift className="h-6 w-6 text-primary" /> Top gift matches by content</h3>
+                    <h3 className="mt-8 text-2xl font-bold text-foreground flex items-center gap-2"><Gift className="h-6 w-6 text-primary" /> Gift matches by content <span className="text-sm font-semibold text-muted-foreground">({results.length} items, best first)</span></h3>
                     <div className="mt-5 grid md:grid-cols-3 gap-5">
-                      {results.slice(0, 3).map((r, i) => (
-                        <motion.div key={r.id || i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.15, duration: 0.6 }} className="group rounded-2xl bg-card border border-border overflow-hidden shadow-sm hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1.5 transition-all duration-500">
+                      {results.map((r, i) => (
+                        <motion.div key={r.id || i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.1, 0.8), duration: 0.6 }} className="group rounded-2xl bg-card border border-border overflow-hidden shadow-sm hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1.5 transition-all duration-500">
                           <div className="relative aspect-[4/3] overflow-hidden bg-muted">
                             {r.image_url ? (
                               <img src={r.image_url} alt={r.title} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
