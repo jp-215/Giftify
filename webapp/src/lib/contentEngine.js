@@ -149,3 +149,75 @@ export function recommend(conversation, experiences) {
     .sort((a, b) => b.score - a.score);
   return { profile, results };
 }
+
+// ── Intelligence-based ranking ─────────────────────────────────────────
+// Ranks the catalog against the contact's STORED intelligence (Claude-built
+// interests with confidence, personality, profile gift ideas) instead of
+// keyword-matching pasted text. Optional extra text adds hints on top.
+
+const STOPWORDS = new Set(["and", "the", "for", "with", "gifts", "gift", "ideas", "etc", "misc"]);
+
+function tokens(text) {
+  return (text || "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 2 && !STOPWORDS.has(t));
+}
+
+function overlap(aTokens, bText) {
+  const b = (bText || "").toLowerCase();
+  return aTokens.filter((t) => b.includes(t));
+}
+
+// Score one catalog item against stored intelligence.
+export function scoreWithIntelligence(item, intel, extraProfile) {
+  const itemText = `${item.topic} ${item.title} ${item.summary}`;
+  const reasons = [];
+  let score = 35;
+
+  // 1. Interest match, weighted by the profiler's confidence (strongest signal).
+  let bestInterest = 0;
+  for (const interest of intel.interests || []) {
+    const hits = overlap(tokens(interest.topic), itemText);
+    if (hits.length > 0) {
+      const strength = interest.confidence * (hits.length > 1 ? 1 : 0.8);
+      if (strength > bestInterest) bestInterest = strength;
+      reasons.push(`Matches their interest in ${interest.topic} (${Math.round(interest.confidence * 100)}% confidence)`);
+    }
+  }
+  score += Math.round(bestInterest * 45);
+
+  // 2. Overlap with the profile's own gift ideas.
+  const ideaHits = overlap(tokens((intel.gift_ideas || []).join(" ")), itemText);
+  if (ideaHits.length > 0) {
+    score += Math.min(12, ideaHits.length * 4);
+    reasons.push(`Echoes profile gift ideas (${[...new Set(ideaHits)].slice(0, 3).join(", ")})`);
+  }
+
+  // 3. Trend bonus: items the scout flagged as currently trending.
+  if (/trend|tiktok|instagram/i.test(`${item.summary} ${item.source}`)) {
+    score += 5;
+    reasons.push("Reflects a current social trend");
+  }
+
+  // 4. Optional extra hints typed by the gifter.
+  if (extraProfile) {
+    const vibeHits = (extraProfile.contentVibes || []).filter((v) => itemText.toLowerCase().includes(v));
+    if (vibeHits.length > 0) {
+      score += Math.min(10, vibeHits.length * 5);
+      reasons.push(`Fits your hint: ${vibeHits.join(", ")}`);
+    }
+  }
+
+  score = Math.min(99, Math.max(30, score));
+  return { score, reasons: [...new Set(reasons)].slice(0, 3) };
+}
+
+// Rank a contact's catalog by their stored intelligence; extraText optional.
+export function recommendFromIntelligence(intel, items, extraText) {
+  const extraProfile = extraText && extraText.trim().length > 2 ? analyzeConversation(extraText) : null;
+  const results = items
+    .map((e) => ({ ...e, ...scoreWithIntelligence(e, intel, extraProfile) }))
+    .sort((a, b) => b.score - a.score);
+  return { results, extraProfile };
+}

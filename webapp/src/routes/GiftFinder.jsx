@@ -2,13 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useServerFn } from "@tanstack/react-start";
-import { listGiftsByContact, listUsers } from "@/lib/experiences-fns";
+import { listGiftsByContact, listUsers, getIntelligence } from "@/lib/experiences-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Brain, Sparkles, MessageCircle, Gift, Lock, Star, MapPin, Loader2, RotateCcw, ShieldCheck, Wand2, Tag, User, ExternalLink } from "lucide-react";
-import { recommend } from "@/lib/contentEngine";
+import { Brain, Sparkles, Gift, Star, MapPin, Loader2, RotateCcw, ShieldCheck, Wand2, User, ExternalLink, Heart, AtSign } from "lucide-react";
+import { recommendFromIntelligence } from "@/lib/contentEngine";
 
 const AnimatedElement = ({ children, className, delay = 0 }) => {
   const ref = useRef(null);
@@ -32,11 +32,6 @@ const AnimatedElement = ({ children, className, delay = 0 }) => {
   );
 };
 
-const sample = `Maya: omg that pasta place last week was unreal, I want to learn how to actually make it
-Maya: we should do a date night somewhere with wine soon
-Maya: my hands are freezing, I just want a cozy cabin weekend honestly
-Maya: also I never get to try new cocktails, work has been so busy`;
-
 // Normalize a typed contact into the handle format Atlas uses: phone-looking
 // input like "(510) 921-1585" becomes "+15109211585"; emails and seed ids
 // pass through unchanged.
@@ -50,18 +45,21 @@ function normalizeContactId(raw) {
   return v;
 }
 
+import { itemImage } from "@/lib/images";
+
 function GiftFinder() {
-  const [text, setText] = useState("");
+  const [hints, setHints] = useState("");
   const [contactId, setContactId] = useState("");
   const [users, setUsers] = useState([]);
   const [stage, setStage] = useState("input");
-  const [profile, setProfile] = useState(null);
+  const [intel, setIntel] = useState(null);
   const [results, setResults] = useState([]);
 
   const fetchGifts = useServerFn(listGiftsByContact);
   const fetchUsers = useServerFn(listUsers);
+  const fetchIntel = useServerFn(getIntelligence);
 
-  // Contact picker is fed by the real Atlas user collection, not a hard-coded list.
+  // Contact picker is fed by the real Atlas user collection.
   useEffect(() => {
     fetchUsers()
       .then((u) => {
@@ -75,21 +73,24 @@ function GiftFinder() {
     setStage("loading");
     const normalized = normalizeContactId(contactId);
     try {
-      const catalog = await fetchGifts({ data: { contact_id: normalized } });
+      const [intelligence, catalog] = await Promise.all([
+        fetchIntel({ data: { contact_id: normalized } }),
+        fetchGifts({ data: { contact_id: normalized } }),
+      ]);
       if (!catalog || catalog.length === 0) {
         setStage("empty");
         return;
       }
-      const { profile: p, results: r } = recommend(text, catalog);
-      setProfile(p);
-      setResults(r);
+      const { results: ranked } = recommendFromIntelligence(intelligence, catalog, hints);
+      setIntel(intelligence);
+      setResults(ranked);
       setStage("done");
     } catch {
       setStage("empty");
     }
   };
 
-  const reset = () => { setStage("input"); setText(""); setResults([]); setProfile(null); };
+  const reset = () => { setStage("input"); setHints(""); setResults([]); setIntel(null); };
 
   return (
     <div>
@@ -101,49 +102,62 @@ function GiftFinder() {
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: "easeOut" }} className="relative max-w-4xl mx-auto px-4 md:px-8 py-16 text-center">
           <Badge className="bg-primary/10 text-primary hover:bg-primary/10 border border-primary/20 gap-1.5"><Brain className="h-3.5 w-3.5" /> Gift intelligence engine</Badge>
           <h1 className="mt-5 text-4xl sm:text-6xl font-bold tracking-tighter text-foreground">
-            Let their messages <span className="bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent animate-gradient-x">pick the gift</span>
+            Their messages already <span className="bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent animate-gradient-x">picked the gift</span>
           </h1>
-          <p className="mt-4 text-muted-foreground max-w-2xl mx-auto">The engine reads personality, generates interests, and matches them against each experience's content to rank the best gifts.</p>
+          <p className="mt-4 text-muted-foreground max-w-2xl mx-auto">Pick a contact. The engine already profiled them from iMessage — interests, personality, confidence scores — and ranks their scraped gift catalog against it.</p>
         </motion.div>
       </section>
 
       <section className="bg-background py-14">
-        <div className="max-w-5xl mx-auto px-4 md:px-8">
+        <div className="max-w-6xl mx-auto px-4 md:px-8">
           <AnimatedElement>
             <div className="p-px rounded-3xl bg-gradient-to-br from-primary/50 via-transparent to-accent/50">
               <div className="rounded-3xl bg-card p-6 md:p-8">
                 {stage === "input" && (
                   <div>
-                    <div className="flex items-center gap-2 text-foreground font-bold mb-3"><MessageCircle className="h-5 w-5 text-primary" /> Conversation</div>
-                    <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} placeholder="Paste messages here..." className="rounded-2xl bg-muted resize-none" />
-                    <div className="mt-4">
-                      <div className="flex items-center gap-2 text-foreground font-bold mb-2"><User className="h-5 w-5 text-primary" /> Contact</div>
-                      <div className="flex flex-wrap gap-2 items-center">
-                        {users.map((u) => (
-                          <button key={u.contact_id} type="button" onClick={() => setContactId(u.contact_id)} title={u.summary} className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors ${contactId === u.contact_id ? "bg-primary text-primary-foreground shadow-md" : "bg-muted text-muted-foreground hover:bg-primary/10"}`}>{u.contact_id}</button>
-                        ))}
-                        {users.length === 0 && <span className="text-xs text-muted-foreground">No profiled contacts yet — run the agent, or type a contact id:</span>}
-                        <Input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="phone or contact_id" className="h-9 rounded-full max-w-[220px]" />
-                      </div>
-                      <p className="mt-2 text-xs text-muted-foreground">Pulls this contact's scraped gift catalog from Atlas (apify-data) and ranks it against the conversation.</p>
+                    <div className="flex items-center gap-2 text-foreground font-bold mb-1"><User className="h-5 w-5 text-primary" /> Who are you gifting?</div>
+                    <p className="text-sm text-muted-foreground mb-4">These profiles were built automatically from real conversations. Pick one, or type any phone number.</p>
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {users.map((u) => (
+                        <button
+                          key={u.contact_id}
+                          type="button"
+                          onClick={() => setContactId(u.contact_id)}
+                          className={`text-left rounded-2xl border p-4 transition-all duration-300 ${contactId === u.contact_id ? "border-primary bg-primary/5 shadow-lg shadow-primary/10" : "border-border bg-muted/40 hover:border-primary/40 hover:bg-muted"}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-foreground text-sm truncate">{u.contact_id}</span>
+                            {contactId === u.contact_id && <Sparkles className="h-4 w-4 text-primary shrink-0" />}
+                          </div>
+                          <p className="mt-1.5 text-xs text-muted-foreground line-clamp-2">{u.summary || "Profile building..."}</p>
+                          {u.gift_ideas.length > 0 && (
+                            <p className="mt-2 text-[11px] text-accent font-semibold truncate">💡 {u.gift_ideas[0]}</p>
+                          )}
+                        </button>
+                      ))}
                     </div>
                     <div className="mt-4 flex flex-wrap items-center gap-3">
-                      <Button onClick={analyze} disabled={text.trim().length < 3 || !contactId.trim()} className="relative overflow-hidden rounded-full px-7 bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg shadow-primary/30">
+                      <Input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="or type a phone number..." className="h-10 rounded-full max-w-[240px]" />
+                      <Input value={hints} onChange={(e) => setHints(e.target.value)} placeholder="optional hints: budget, occasion, vibe..." className="h-10 rounded-full flex-1 min-w-[220px]" />
+                    </div>
+                    <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <Button onClick={analyze} disabled={!contactId.trim()} className="relative overflow-hidden rounded-full px-7 bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg shadow-primary/30">
                         <span className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent animate-[shimmer_3s_ease-in-out_infinite] bg-[length:200%_100%]" />
-                        <span className="relative flex items-center gap-2"><Wand2 className="h-4 w-4" /> Analyze & match</span>
+                        <span className="relative flex items-center gap-2"><Wand2 className="h-4 w-4" /> Reveal their gifts</span>
                       </Button>
-                      <Button variant="outline" onClick={() => setText(sample)} className="rounded-full">Use sample conversation</Button>
-                      <span className="text-xs text-muted-foreground flex items-center gap-1 ml-auto"><Lock className="h-3.5 w-3.5" /> Processed privately in your browser</span>
+                      <span className="text-xs text-muted-foreground flex items-center gap-1 ml-auto"><ShieldCheck className="h-3.5 w-3.5" /> Intelligence stays in your own database</span>
                     </div>
                   </div>
                 )}
+
                 {stage === "loading" && (
                   <div className="py-16 text-center">
                     <Loader2 className="h-10 w-10 mx-auto text-primary animate-spin" />
-                    <p className="mt-4 font-bold text-foreground">Building the profile...</p>
-                    <p className="text-sm text-muted-foreground">Reading personality, generating interests, scoring content</p>
+                    <p className="mt-4 font-bold text-foreground">Loading their intelligence...</p>
+                    <p className="text-sm text-muted-foreground">Interests, personality, confidence scores, scraped catalog</p>
                   </div>
                 )}
+
                 {stage === "empty" && (
                   <div className="py-16 text-center">
                     <Gift className="h-10 w-10 mx-auto text-muted-foreground" />
@@ -155,32 +169,72 @@ function GiftFinder() {
                     <Button variant="outline" onClick={() => setStage("input")} className="mt-6 rounded-full gap-2"><RotateCcw className="h-4 w-4" /> Back</Button>
                   </div>
                 )}
-                {stage === "done" && profile && (
+
+                {stage === "done" && intel && (
                   <div>
                     <div className="flex items-center justify-between flex-wrap gap-3">
-                      <div className="flex items-center gap-2 font-bold text-foreground"><Sparkles className="h-5 w-5 text-primary" /> Intelligence profile</div>
+                      <div className="flex items-center gap-2 font-bold text-foreground"><Sparkles className="h-5 w-5 text-primary" /> Intelligence profile · {normalizeContactId(contactId)}</div>
                       <Button variant="ghost" onClick={reset} className="rounded-full gap-2"><RotateCcw className="h-4 w-4" /> Start over</Button>
                     </div>
 
-                    <div className="mt-6 grid sm:grid-cols-3 gap-4">
-                      <SignalCard icon={Brain} label="Personality" tint="text-primary" items={profile.traits} />
-                      <SignalCard icon={Tag} label="Interests" tint="text-accent" items={profile.interests} />
-                      <SignalCard icon={Sparkles} label="Content / vibe" tint="text-secondary" items={profile.contentVibes} />
+                    {intel.summary && (
+                      <p className="mt-4 text-foreground bg-muted/60 border border-border/60 rounded-2xl p-4 text-sm leading-relaxed">
+                        {intel.summary}
+                        {intel.relationship && <span className="text-muted-foreground"> · {intel.relationship}</span>}
+                      </p>
+                    )}
+
+                    <div className="mt-5 grid lg:grid-cols-3 gap-4">
+                      <div className="rounded-2xl bg-muted/60 border border-border/60 p-4 lg:col-span-1">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-3 text-accent"><Brain className="h-4 w-4" /> Interests · by confidence</div>
+                        <div className="space-y-2.5">
+                          {intel.interests.slice(0, 6).map((it) => (
+                            <div key={it.topic}>
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-semibold text-foreground truncate">{it.topic}{it.source === "social" && <AtSign className="inline h-3 w-3 ml-1 text-primary" />}</span>
+                                <span className="text-muted-foreground shrink-0 ml-2">{Math.round(it.confidence * 100)}%</span>
+                              </div>
+                              <div className="mt-1 h-1.5 rounded-full bg-border overflow-hidden">
+                                <div className="h-full rounded-full bg-gradient-to-r from-primary to-accent" style={{ width: `${Math.round(it.confidence * 100)}%` }} />
+                              </div>
+                            </div>
+                          ))}
+                          {intel.interests.length === 0 && <span className="text-sm text-muted-foreground">No interests profiled yet</span>}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl bg-muted/60 border border-border/60 p-4">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-3 text-primary"><Heart className="h-4 w-4" /> Personality</div>
+                        <div className="flex flex-wrap gap-2">
+                          {intel.personality.slice(0, 8).map((t) => (
+                            <Badge key={t.trait} variant="outline" className="bg-card font-medium">{t.trait} · {Math.round(t.confidence * 100)}%</Badge>
+                          ))}
+                          {intel.personality.length === 0 && <span className="text-sm text-muted-foreground">No traits yet</span>}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl bg-muted/60 border border-border/60 p-4">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-3 text-secondary"><Gift className="h-4 w-4" /> Profiler's gift ideas</div>
+                        <div className="flex flex-wrap gap-2">
+                          {intel.gift_ideas.slice(0, 6).map((g) => (
+                            <Badge key={g} variant="outline" className="bg-card font-medium">{g}</Badge>
+                          ))}
+                          {intel.gift_ideas.length === 0 && <span className="text-sm text-muted-foreground">No ideas yet</span>}
+                        </div>
+                      </div>
                     </div>
 
-                    <h3 className="mt-8 text-2xl font-bold text-foreground flex items-center gap-2"><Gift className="h-6 w-6 text-primary" /> Gift matches by content <span className="text-sm font-semibold text-muted-foreground">({results.length} items, best first)</span></h3>
-                    <div className="mt-5 grid md:grid-cols-3 gap-5">
+                    <h3 className="mt-8 text-2xl font-bold text-foreground flex items-center gap-2"><Gift className="h-6 w-6 text-primary" /> Ranked gift matches <span className="text-sm font-semibold text-muted-foreground">({results.length} items, best first)</span></h3>
+                    <div className="mt-5 grid sm:grid-cols-2 md:grid-cols-3 gap-5">
                       {results.map((r, i) => (
-                        <motion.div key={r.id || i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.1, 0.8), duration: 0.6 }} className="group rounded-2xl bg-card border border-border overflow-hidden shadow-sm hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1.5 transition-all duration-500">
-                          <div className="relative aspect-[4/3] overflow-hidden bg-muted">
-                            {r.image_url ? (
-                              <img src={r.image_url} alt={r.title} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
+                        <motion.div key={r.id || i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.08, 0.8), duration: 0.6 }} className="group rounded-2xl bg-card border border-border overflow-hidden shadow-sm hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1.5 transition-all duration-500">
+                          <a href={r.url || "#"} target="_blank" rel="noopener noreferrer" className="block relative aspect-[4/3] overflow-hidden bg-muted">
+                            {itemImage(r) ? (
+                              <img src={itemImage(r)} alt={r.title} loading="lazy" onError={(e) => { e.target.style.display = "none"; }} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-primary/10 to-accent/10"><Gift className="h-10 w-10 text-primary/40" /></div>
                             )}
                             <span className="absolute top-3 right-3 bg-primary text-primary-foreground text-xs font-bold px-3 py-1 rounded-full">{r.score}% match</span>
-                            {r.topic && <span className="absolute top-3 left-3 bg-background/90 text-foreground text-[10px] font-bold uppercase tracking-wide px-2.5 py-1 rounded-full border border-border">{r.topic}</span>}
-                          </div>
+                            {r.topic && <span className="absolute top-3 left-3 bg-background/90 text-foreground text-[10px] font-bold uppercase tracking-wide px-2.5 py-1 rounded-full border border-border max-w-[60%] truncate">{r.topic}</span>}
+                          </a>
                           <div className="p-4">
                             <h4 className="font-bold text-foreground leading-snug">{r.title}</h4>
                             {r.summary && <p className="mt-1.5 text-xs text-muted-foreground line-clamp-2">{r.summary}</p>}
@@ -216,7 +270,7 @@ function GiftFinder() {
         <div className="relative max-w-5xl mx-auto px-4 md:px-8 grid md:grid-cols-3 gap-6">
           {[
             { icon: ShieldCheck, t: "Private by design", d: "Your conversations stay yours. Nothing is shared or sold." },
-            { icon: Brain, t: "Three signal sources", d: "Personality, interests, and content vibes drive every match." },
+            { icon: Brain, t: "Real intelligence", d: "Claude-built profiles with confidence scores drive the ranking — not keyword guessing." },
             { icon: Gift, t: "Small-shop sourced", d: "Picks come from independent makers and shops scraped hourly." },
           ].map((f, i) => (
             <AnimatedElement key={f.t} delay={i * 100}>
@@ -229,23 +283,6 @@ function GiftFinder() {
           ))}
         </div>
       </section>
-    </div>
-  );
-}
-
-function SignalCard({ icon: Icon, label, tint, items }) {
-  return (
-    <div className="rounded-2xl bg-muted/60 border border-border/60 p-4">
-      <div className={`flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-3 ${tint}`}>
-        <Icon className="h-4 w-4" /> {label}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {items.length > 0 ? (
-          items.map((it) => <Badge key={it} variant="outline" className="bg-card font-medium">{it}</Badge>)
-        ) : (
-          <span className="text-sm text-muted-foreground">No signals detected</span>
-        )}
-      </div>
     </div>
   );
 }

@@ -252,6 +252,19 @@ async def get_personality(contact_id: str) -> Dict[str, Any]:
     return {"contact_id": contact_id, "personality": traits, "count": len(traits)}
 
 
+@app.get("/intelligence/{contact_id}")
+async def get_intelligence(contact_id: str) -> Dict[str, Any]:
+    """Combined intelligence for one contact: user doc + interests + personality."""
+    user = db.collection("user").find_one({"_id": contact_id})
+    interests = db.collection("interests").find({"contact_id": contact_id})
+    interests.sort(key=lambda i: i.get("confidence", 0), reverse=True)
+    traits = db.collection("personality").find({"contact_id": contact_id})
+    traits.sort(key=lambda t: t.get("confidence", 0), reverse=True)
+    if not user and not interests:
+        raise HTTPException(status_code=404, detail=f"No intelligence yet for {contact_id}")
+    return {"user": user or {}, "interests": interests, "personality": traits}
+
+
 @app.get("/content")
 async def list_content(limit: int = 200) -> Dict[str, Any]:
     """List scraped gift items across all contacts (frontend catalog feed)."""

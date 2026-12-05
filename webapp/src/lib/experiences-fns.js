@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { fetchApifyDocs, fetchUserDocs } from "@/lib/mongo.server";
+import { fetchApifyDocs, fetchUserDocs, fetchIntelligence } from "@/lib/mongo.server";
 
 // Reads the scraped Giftory catalog from MongoDB Atlas (giftify.apify-data)
 // over the official Node `mongodb` driver via MONGODB_URI (see mongo.server.js).
@@ -93,6 +93,31 @@ export const listUsers = createServerFn({ method: "GET" }).handler(async () => {
     return [];
   }
 });
+
+// One contact's stored intelligence: Claude-built summary, interests with
+// confidence + evidence, personality traits, and profile gift ideas.
+export const getIntelligence = createServerFn({ method: "GET" })
+  .validator(z.object({ contact_id: z.string().min(1) }))
+  .handler(async ({ data }) => {
+    const intel = await fetchIntelligence(data.contact_id);
+    const user = intel.user || {};
+    return {
+      summary: str(user.summary),
+      relationship: str(user.relationship_context),
+      gift_ideas: Array.isArray(user.gift_ideas) ? user.gift_ideas.map(str) : [],
+      social_profiles: Array.isArray(user.social_profiles) ? user.social_profiles : [],
+      interests: (intel.interests || []).map((i) => ({
+        topic: str(i.topic),
+        confidence: num(i.confidence),
+        evidence: Array.isArray(i.evidence) ? i.evidence.slice(0, 3).map(str) : [],
+        source: str(i.source),
+      })),
+      personality: (intel.personality || []).map((t) => ({
+        trait: str(t.trait),
+        confidence: num(t.confidence),
+      })),
+    };
+  });
 
 export const listGiftsByContact = createServerFn({ method: "GET" })
   .validator(z.object({ contact_id: z.string() }))

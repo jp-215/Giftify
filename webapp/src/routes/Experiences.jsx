@@ -6,6 +6,7 @@ import { listExperiences } from "@/lib/experiences-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search, MapPin, Star, Users, Heart, ArrowRight, SlidersHorizontal, Gift } from "lucide-react";
+import { itemImage } from "@/lib/images";
 
 const AnimatedElement = ({ children, className, delay = 0 }) => {
   const ref = useRef(null);
@@ -103,8 +104,8 @@ function Experiences() {
               <AnimatedElement key={item.id || i} delay={i * 60} className="h-full">
                 <div className="group h-full rounded-2xl bg-card border border-border overflow-hidden shadow-sm hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1.5 transition-all duration-500 flex flex-col">
                   <div className="relative aspect-[4/3] overflow-hidden bg-muted">
-                    {item.image_url ? (
-                      <img src={item.image_url} alt={item.title} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
+                    {itemImage(item) ? (
+                      <img src={itemImage(item)} alt={item.title} loading="lazy" onError={(e) => { e.target.style.display = "none"; }} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-primary/10 to-accent/10"><Gift className="h-10 w-10 text-primary/40" /></div>
                     )}

@@ -81,6 +81,28 @@ export async function fetchUserDocs() {
   return Array.isArray(body?.users) ? body.users : [];
 }
 
+// Read one contact's full intelligence (user doc + interests + personality).
+// Driver first, Agent API /intelligence fallback.
+export async function fetchIntelligence(contact_id) {
+  try {
+    const [user, interests, personality] = await Promise.all([
+      withCollection("user", (col) => col.findOne({ _id: contact_id })),
+      withCollection("interests", (col) => col.find({ contact_id }).toArray()),
+      withCollection("personality", (col) => col.find({ contact_id }).toArray()),
+    ]);
+    if (user || (interests && interests.length > 0)) {
+      return { user: user || {}, interests: interests || [], personality: personality || [] };
+    }
+  } catch {
+    // driver unavailable — use the HTTP path
+  }
+  const res = await fetch(`${getAgentApiUrl()}/intelligence/${encodeURIComponent(contact_id)}`, {
+    signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(8000) : undefined,
+  });
+  if (!res.ok) throw new Error(`Agent API returned ${res.status}`);
+  return await res.json();
+}
+
 // Run `fn` against a MongoDB collection. Loads the driver dynamically, opens a
 // fresh client for the call, yields the collection handle, and always closes
 // the client afterwards. Throws if the driver can't load or the connect fails.

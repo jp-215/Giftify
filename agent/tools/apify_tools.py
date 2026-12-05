@@ -348,6 +348,8 @@ def save_content(contact_id: str, topic: str, title: str, summary: str,
     Returns:
         {"saved": bool, "_id": str}
     """
+    from core.enrich import fetch_og_image
+
     digest = hashlib.sha256(f"{contact_id}:{title}:{url}".encode()).hexdigest()[:16]
     doc_id = f"{contact_id}:{digest}"
     saved = db.collection("apify-data").replace_one(doc_id, {
@@ -357,6 +359,7 @@ def save_content(contact_id: str, topic: str, title: str, summary: str,
         "url": url,
         "summary": summary,
         "source": source,
+        "image_url": fetch_og_image(url) or "",
         "scraped_at": time.time(),
     })
     return {"saved": bool(saved), "_id": doc_id}
