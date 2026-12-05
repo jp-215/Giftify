@@ -41,7 +41,12 @@ def _contacts_to_scout() -> list:
 
 
 def _run_cycle() -> None:
-    """Run one full content cycle, one contact at a time."""
+    """Run one full content cycle: global trends first, then one contact at a time."""
+    try:
+        from core.trend_agent import analyze_trends
+        analyze_trends()
+    except Exception:
+        logger.exception("Trend analysis failed")
     contacts = _contacts_to_scout()
     if not contacts:
         logger.info("Content cycle: no contacts with interests yet")

@@ -103,6 +103,22 @@ export async function fetchIntelligence(contact_id) {
   return await res.json();
 }
 
+// Read the global trending gift ideas. Driver first, Agent API /trends fallback.
+export async function fetchTrendDocs() {
+  try {
+    const docs = await withCollection("trends", (col) => col.find({}).limit(100).toArray());
+    if (Array.isArray(docs) && docs.length > 0) return docs;
+  } catch {
+    // driver unavailable — use the HTTP path
+  }
+  const res = await fetch(`${getAgentApiUrl()}/trends`, {
+    signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(8000) : undefined,
+  });
+  if (!res.ok) throw new Error(`Agent API returned ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.trends) ? body.trends : [];
+}
+
 // Run `fn` against a MongoDB collection. Loads the driver dynamically, opens a
 // fresh client for the call, yields the collection handle, and always closes
 // the client afterwards. Throws if the driver can't load or the connect fails.

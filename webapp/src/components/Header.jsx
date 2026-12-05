@@ -65,6 +65,7 @@ export default function Header() {
           {/* Desktop nav: only routes that exist */}
           <nav className="hidden sm:flex items-center gap-6 text-sm font-semibold">
             <Link to="/Experiences" className="hover:text-secondary/90 transition-colors">Experiences</Link>
+            <Link to="/Trends" className="hover:text-secondary/90 transition-colors">Trends</Link>
             <Link
               to="/GiftFinder"
               className="flex items-center gap-1.5 bg-primary-foreground/15 px-4 py-2 rounded-full hover:bg-primary-foreground/25 transition-all"
@@ -89,6 +90,7 @@ export default function Header() {
               <nav className="flex flex-col gap-5 text-lg font-semibold">
                 <Link to="/" onClick={() => setSheetOpen(false)} className="hover:text-primary transition-colors">Home</Link>
                 <Link to="/Experiences" onClick={() => setSheetOpen(false)} className="hover:text-primary transition-colors">Experiences</Link>
+                <Link to="/Trends" onClick={() => setSheetOpen(false)} className="hover:text-primary transition-colors">Trends</Link>
                 <Link to="/GiftFinder" onClick={() => setSheetOpen(false)} className="flex items-center gap-2 text-primary">
                   <Sparkles className="h-5 w-5" /> Gift Finder
                 </Link>

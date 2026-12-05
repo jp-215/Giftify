@@ -252,6 +252,59 @@ async def get_personality(contact_id: str) -> Dict[str, Any]:
     return {"contact_id": contact_id, "personality": traits, "count": len(traits)}
 
 
+ALLOWED_IMAGE_HOSTS = ("tiktokcdn", "cdninstagram", "fbcdn")
+
+
+@app.get("/image")
+async def proxy_image(url: str) -> Any:
+    """
+    Proxy a social-CDN image so the browser can render covers that reject
+    hotlinking (signed TikTok/IG CDN URLs). Restricted to known CDN hosts.
+    """
+    from urllib.parse import urlparse
+
+    import requests as _requests
+    from fastapi.responses import Response
+
+    host = urlparse(url).hostname or ""
+    if not url.startswith("https://") or not any(a in host for a in ALLOWED_IMAGE_HOSTS):
+        raise HTTPException(status_code=400, detail="URL host not allowed")
+    try:
+        upstream = _requests.get(url, timeout=10, headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        })
+    except _requests.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {e}") from e
+    if upstream.status_code != 200:
+        raise HTTPException(status_code=upstream.status_code, detail="Upstream error")
+    content_type = upstream.headers.get("Content-Type", "image/jpeg")
+    if not content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Upstream is not an image")
+    return Response(
+        content=upstream.content,
+        media_type=content_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/trends")
+async def list_trends() -> Dict[str, Any]:
+    """Global trending gift ideas, hottest first (Trends page feed)."""
+    trends = db.collection("trends").find()
+    trends.sort(key=lambda t: (t.get("heat", 0), t.get("scraped_at", 0)), reverse=True)
+    return {"trends": trends, "count": len(trends)}
+
+
+@app.post("/trends/refresh")
+async def refresh_trends(background_tasks: BackgroundTasks) -> Dict[str, Any]:
+    """Run the trend agent now, outside the hourly schedule."""
+    if not Config.APIFY_API_TOKEN:
+        raise HTTPException(status_code=503, detail="APIFY_API_TOKEN is not configured")
+    from core.trend_agent import analyze_trends
+    background_tasks.add_task(analyze_trends)
+    return {"trend_analysis_queued": True}
+
+
 @app.get("/intelligence/{contact_id}")
 async def get_intelligence(contact_id: str) -> Dict[str, Any]:
     """Combined intelligence for one contact: user doc + interests + personality."""

@@ -29,6 +29,7 @@ export default function Footer() {
           <p className="font-bold mb-1">Explore</p>
           <Link to="/" className="opacity-90 hover:opacity-100 hover:underline">Home</Link>
           <Link to="/Experiences" className="opacity-90 hover:opacity-100 hover:underline">Experiences</Link>
+          <Link to="/Trends" className="opacity-90 hover:opacity-100 hover:underline">Trends</Link>
           <Link to="/GiftFinder" className="opacity-90 hover:opacity-100 hover:underline">Gift Finder</Link>
         </nav>
       </div>

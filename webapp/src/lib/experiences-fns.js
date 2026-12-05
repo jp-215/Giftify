@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { fetchApifyDocs, fetchUserDocs, fetchIntelligence } from "@/lib/mongo.server";
+import { fetchApifyDocs, fetchUserDocs, fetchIntelligence, fetchTrendDocs, getAgentApiUrl } from "@/lib/mongo.server";
 
 // Reads the scraped Giftory catalog from MongoDB Atlas (giftify.apify-data)
 // over the official Node `mongodb` driver via MONGODB_URI (see mongo.server.js).
@@ -89,6 +89,38 @@ export const listUsers = createServerFn({ method: "GET" }).handler(async () => {
         updated_at: str(u.updated_at),
       }))
       .filter((u) => u.contact_id);
+  } catch {
+    return [];
+  }
+});
+
+// Global trending gift ideas distilled by the trend agent from TikTok/IG
+// hashtag scrapes. Hottest first.
+export const listTrends = createServerFn({ method: "GET" }).handler(async () => {
+  try {
+    const docs = await fetchTrendDocs();
+    // Social CDN covers (signed TikTok/IG URLs) reject browser hotlinking, so
+    // route them through the agent's /image proxy.
+    const agentUrl = getAgentApiUrl();
+    const proxied = (u) =>
+      u && /tiktokcdn|cdninstagram|fbcdn/.test(u)
+        ? `${agentUrl}/image?url=${encodeURIComponent(u)}`
+        : u;
+    return docs
+      .map((t) => ({
+        id: str(t._id),
+        idea: str(t.idea),
+        description: str(t.description),
+        platform: str(t.platform),
+        hashtag: str(t.hashtag),
+        heat: num(t.heat),
+        example_url: str(t.example_url),
+        image_url: proxied(str(t.image_url)),
+        stats: str(t.stats),
+        scraped_at: num(t.scraped_at),
+      }))
+      .filter((t) => t.idea)
+      .sort((a, b) => b.heat - a.heat);
   } catch {
     return [];
   }

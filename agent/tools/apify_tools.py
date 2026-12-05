@@ -140,6 +140,53 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "sample_tiktok_corpus",
+        "description": (
+            "Sample the pre-scraped TikTok gift-post corpus (tiktok-raw "
+            "collection, ~1000 recent posts across gift hashtags) sorted by "
+            "play count. MUCH faster and cheaper than a live scrape — use "
+            "this first for trend analysis; only fall back to "
+            "scrape_gift_trends if it returns nothing."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "keyword": {
+                    "type": "string",
+                    "description": "Optional keyword to filter captions, e.g. 'cozy' or 'tech'.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max posts to return (default 40).",
+                },
+            },
+        },
+    },
+    {
+        "name": "save_trend",
+        "description": (
+            "Save one trending gift idea (not contact-specific) into the "
+            "trends collection. Distill what multiple posts point at — a "
+            "giftable idea, not a single video. heat reflects how strongly "
+            "the scraped posts support it right now (views, repetition, "
+            "recency)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "idea": {"type": "string", "description": "Short name of the gift idea, e.g. 'Custom pet portrait'."},
+                "description": {"type": "string", "description": "1-2 sentences on why it's trending and who it suits."},
+                "platform": {"type": "string", "description": "Where it's trending: tiktok, instagram, or both."},
+                "hashtag": {"type": "string", "description": "Hashtag it surfaced from, without #."},
+                "heat": {"type": "number", "description": "0-1 trend strength based on the scraped evidence."},
+                "example_url": {"type": "string", "description": "URL of a representative post or product (optional)."},
+                "image_url": {"type": "string", "description": "Cover/thumbnail URL from the scraped post (optional)."},
+                "stats": {"type": "string", "description": "Supporting numbers, e.g. '2.1M plays across 3 posts' (optional)."},
+            },
+            "required": ["idea", "description", "platform", "hashtag", "heat"],
+        },
+    },
+    {
         "name": "save_content",
         "description": (
             "Save one curated gift item (product, shop, idea) for a contact "
@@ -365,6 +412,74 @@ def save_content(contact_id: str, topic: str, title: str, summary: str,
     return {"saved": bool(saved), "_id": doc_id}
 
 
+def sample_tiktok_corpus(keyword: str = "", limit: int = 40) -> Dict[str, Any]:
+    """
+    Sample the pre-scraped tiktok-raw corpus, most-played first.
+
+    Args:
+        keyword: Optional caption filter (case-insensitive substring).
+        limit: Max posts to return.
+
+    Returns:
+        {"posts": [...], "corpus_size": int}
+    """
+    docs = db.collection("tiktok-raw").find()
+    if keyword:
+        kw = keyword.lower()
+        docs = [d for d in docs if kw in (d.get("text") or "").lower()]
+    docs.sort(key=lambda d: d.get("play_count", 0), reverse=True)
+    posts = [{
+        "text": (d.get("text") or "")[:220],
+        "plays": d.get("play_count", 0),
+        "likes": d.get("digg_count", 0),
+        "hashtags": d.get("hashtags", [])[:6],
+        "url": d.get("url", ""),
+        "cover_url": d.get("cover_url", ""),
+        "created_at": d.get("created_at", ""),
+    } for d in docs[:max(1, min(limit, 80))]]
+    return {"posts": posts, "corpus_size": db.collection("tiktok-raw").count()}
+
+
+def save_trend(idea: str, description: str, platform: str, hashtag: str,
+               heat: float, example_url: str = "", image_url: str = "",
+               stats: str = "") -> Dict[str, Any]:
+    """
+    Upsert one global trending gift idea into the `trends` collection.
+
+    Args:
+        idea: Short name of the gift idea.
+        description: Why it's trending / who it suits.
+        platform: tiktok, instagram, or both.
+        hashtag: Source hashtag without #.
+        heat: 0-1 trend strength.
+        example_url: Representative post/product URL.
+        image_url: Cover/thumbnail URL.
+        stats: Supporting numbers.
+
+    Returns:
+        {"saved": True, "_id": str}
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", idea.lower()).strip("-")[:60] or "idea"
+    # Signed CDN cover URLs are too long for the model to copy reliably —
+    # resolve the authoritative cover from the corpus by post URL instead.
+    if example_url:
+        corpus_post = db.collection("tiktok-raw").find_one({"url": example_url})
+        if corpus_post and corpus_post.get("cover_url"):
+            image_url = corpus_post["cover_url"]
+    db.collection("trends").replace_one(slug, {
+        "idea": idea,
+        "description": description,
+        "platform": platform,
+        "hashtag": hashtag.lstrip("#"),
+        "heat": max(0.0, min(1.0, float(heat))),
+        "example_url": example_url,
+        "image_url": image_url,
+        "stats": stats,
+        "scraped_at": time.time(),
+    })
+    return {"saved": True, "_id": slug}
+
+
 def execute_tool(name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
     """
     Dispatch one tool call from the agentic loop. Never raises — errors are
@@ -401,6 +516,22 @@ def execute_tool(name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
                 topic=tool_input["topic"],
                 confidence=tool_input["confidence"],
                 evidence=tool_input.get("evidence"),
+            )
+        if name == "sample_tiktok_corpus":
+            return sample_tiktok_corpus(
+                keyword=tool_input.get("keyword", ""),
+                limit=int(tool_input.get("limit", 40)),
+            )
+        if name == "save_trend":
+            return save_trend(
+                idea=tool_input["idea"],
+                description=tool_input["description"],
+                platform=tool_input["platform"],
+                hashtag=tool_input["hashtag"],
+                heat=tool_input["heat"],
+                example_url=tool_input.get("example_url", ""),
+                image_url=tool_input.get("image_url", ""),
+                stats=tool_input.get("stats", ""),
             )
         if name == "save_content":
             return save_content(

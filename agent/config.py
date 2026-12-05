@@ -4,7 +4,8 @@ Configuration management for the Giftify intelligence agent.
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+# Load agent/.env regardless of the process's working directory
+load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
 
 
 class Config:
