@@ -73,9 +73,10 @@ class HealthResponse(BaseModel):
     messages_stored: int
     contacts_tracked: int
     profiles_built: int
+    users_stored: int
     interests_stored: int
     personality_traits_stored: int
-    content_items: int
+    apify_data_items: int
 
 
 # ── Helpers ────────────────────────────────────────────────────────────
@@ -129,9 +130,10 @@ async def health() -> HealthResponse:
         messages_stored=db.collection("messages").count(),
         contacts_tracked=db.collection("contacts").count(),
         profiles_built=db.collection("profiles").count(),
+        users_stored=db.collection("user").count(),
         interests_stored=db.collection("interests").count(),
         personality_traits_stored=db.collection("personality").count(),
-        content_items=db.collection("content").count(),
+        apify_data_items=db.collection("apify-data").count(),
     )
 
 
@@ -217,6 +219,15 @@ async def get_profile(contact_id: str) -> Dict[str, Any]:
 
 # ── Intelligence collections (MongoDB Atlas schema) ────────────────────
 
+@app.get("/users/{contact_id}")
+async def get_user(contact_id: str) -> Dict[str, Any]:
+    """Get the user collection document for one contact."""
+    user = db.collection("user").find_one({"_id": contact_id})
+    if not user:
+        raise HTTPException(status_code=404, detail=f"No user doc yet for {contact_id}")
+    return user
+
+
 @app.get("/interests/{contact_id}")
 async def get_interests(contact_id: str) -> Dict[str, Any]:
     """Get the interests collection entries for one contact."""
@@ -235,8 +246,8 @@ async def get_personality(contact_id: str) -> Dict[str, Any]:
 
 @app.get("/content/{contact_id}")
 async def get_content(contact_id: str) -> Dict[str, Any]:
-    """Get scraped content items saved for one contact."""
-    items = db.collection("content").find({"contact_id": contact_id})
+    """Get scraped gift items (apify-data collection) saved for one contact."""
+    items = db.collection("apify-data").find({"contact_id": contact_id})
     items.sort(key=lambda c: c.get("scraped_at", 0), reverse=True)
     return {"contact_id": contact_id, "content": items, "count": len(items)}
 

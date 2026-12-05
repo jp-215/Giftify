@@ -64,8 +64,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "save_content",
         "description": (
-            "Save one curated content item (product, article, idea) for a "
-            "contact into the content collection. Call once per item worth "
+            "Save one curated gift item (product, shop, idea) for a contact "
+            "into the apify-data collection. Call once per item worth "
             "keeping; skip low-quality or irrelevant scrape results."
         ),
         "input_schema": {
@@ -145,7 +145,7 @@ def run_apify_actor(actor_id: str, run_input: Dict[str, Any],
 def save_content(contact_id: str, topic: str, title: str, summary: str,
                  url: str = "", source: str = "") -> Dict[str, Any]:
     """
-    Persist a curated content item into the `content` collection.
+    Persist a curated content item into the `apify-data` collection.
 
     Args:
         contact_id: Contact handle this content is for.
@@ -160,7 +160,7 @@ def save_content(contact_id: str, topic: str, title: str, summary: str,
     """
     digest = hashlib.sha256(f"{contact_id}:{title}:{url}".encode()).hexdigest()[:16]
     doc_id = f"{contact_id}:{digest}"
-    saved = db.collection("content").replace_one(doc_id, {
+    saved = db.collection("apify-data").replace_one(doc_id, {
         "contact_id": contact_id,
         "topic": topic,
         "title": title,

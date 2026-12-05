@@ -6,6 +6,6 @@
 __pycache__/
 *.pyc
 
-# Local data
+# Local data (contains personal message content — never commit)
 agent/data/
-bridge/imessage_log.db
+*.db

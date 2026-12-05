@@ -10,8 +10,9 @@ Both backends expose the same API:
     find_one / find / count / max_int_id
 
 Collections used by Giftify:
-    messages, contacts, profiles          — core ingest + profiling
-    interests, personality, content       — intelligence collections (Atlas schema)
+    messages, contacts, profiles            — core ingest + profiling
+    user, interests, personality, apify-data — intelligence collections (Atlas
+    schema; one user has many interests, apify-data holds scraped gift items)
 """
 import json
 import logging

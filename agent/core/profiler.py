@@ -166,17 +166,28 @@ def _sync_intelligence_collections(contact_id: str, profile: Dict[str, Any]) -> 
     """
     Fan the profile out into the Atlas schema's dedicated collections.
 
-    interests   — one doc per (contact, topic): what the person is interested in
-    personality — one doc per (contact, trait): what they're enthusiastic about
+    user        — one doc per contact: summary, style, relationship, gift ideas
+    interests   — many per user: what the person is interested in
+    personality — many per user: what they're enthusiastic about
 
-    Documents are upserted keyed on "<contact_id>:<slug>" so re-profiling
-    updates confidence in place.
+    Interest/personality documents are upserted keyed on "<contact_id>:<slug>"
+    so re-profiling updates confidence in place.
 
     Args:
         contact_id: The contact's handle.
         profile: The freshly updated profile document.
     """
     now = time.time()
+    db.collection("user").replace_one(contact_id, {
+        "contact_id": contact_id,
+        "summary": profile.get("summary", ""),
+        "communication_style": profile.get("communication_style", {}),
+        "relationship_context": profile.get("relationship_context", ""),
+        "gift_ideas": profile.get("gift_ideas", []),
+        "messages_analyzed": profile.get("messages_analyzed", 0),
+        "profile_version": profile.get("version", 0),
+        "updated_at": now,
+    })
     interests_col = db.collection("interests")
     for item in profile.get("interests", []):
         topic = item.get("topic")
