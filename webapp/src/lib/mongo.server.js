@@ -65,6 +65,22 @@ export async function fetchApifyDocs(contact_id) {
   return fetchApifyDocsHttp(contact_id);
 }
 
+// Read all user docs (the profiled contacts). Driver first, Agent API fallback.
+export async function fetchUserDocs() {
+  try {
+    const docs = await withCollection("user", (col) => col.find({}).limit(200).toArray());
+    if (Array.isArray(docs) && docs.length > 0) return docs;
+  } catch {
+    // driver unavailable or connect failed — use the HTTP path
+  }
+  const res = await fetch(`${getAgentApiUrl()}/users`, {
+    signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(8000) : undefined,
+  });
+  if (!res.ok) throw new Error(`Agent API returned ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.users) ? body.users : [];
+}
+
 // Run `fn` against a MongoDB collection. Loads the driver dynamically, opens a
 // fresh client for the call, yields the collection handle, and always closes
 // the client afterwards. Throws if the driver can't load or the connect fails.

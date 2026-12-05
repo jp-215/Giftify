@@ -219,6 +219,14 @@ async def get_profile(contact_id: str) -> Dict[str, Any]:
 
 # ── Intelligence collections (MongoDB Atlas schema) ────────────────────
 
+@app.get("/users")
+async def list_users() -> Dict[str, Any]:
+    """List all user docs (frontend contact picker feed)."""
+    users = db.collection("user").find()
+    users.sort(key=lambda u: u.get("updated_at") or 0, reverse=True)
+    return {"users": users, "count": len(users)}
+
+
 @app.get("/users/{contact_id}")
 async def get_user(contact_id: str) -> Dict[str, Any]:
     """Get the user collection document for one contact."""

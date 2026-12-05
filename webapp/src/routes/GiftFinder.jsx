@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useServerFn } from "@tanstack/react-start";
-import { listGiftsByContact } from "@/lib/experiences-fns";
+import { listGiftsByContact, listUsers } from "@/lib/experiences-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,35 +37,55 @@ Maya: we should do a date night somewhere with wine soon
 Maya: my hands are freezing, I just want a cozy cabin weekend honestly
 Maya: also I never get to try new cocktails, work has been so busy`;
 
-const fallback = [
-  { id: 1, title: "Romantic Cooking Class Date Night for Two", location: "Nationwide", rating: 4.8, reviews_count: 1765, price: 104.3, vibe: "Romantic, foodie, hands-on", image_url: "https://media.base44.com/images/public/6b147be044208ac385d3f5c0/786d802e83bd77bf2cf596daed7d5b5e_media_giftory_com_romantic-cooking-class-date-night-c8f5c0bb-23e1-4ae1-a924-d7232a2155e6jpegjpeg_ee69ed36.webp" },
-  { id: 2, title: "Escape to a Tiny Postcard Cabin for Two", location: "US Wide", rating: 5, reviews_count: 3, price: 216.75, vibe: "Cozy, outdoorsy, getaway", image_url: "https://media.base44.com/images/public/6b147be044208ac385d3f5c0/549260bf120624aa619b28b455b3aa0a_media_giftory_com_hotel-images-postcard-cabin-21386e06-7d55-47b6-842d-58d9a8ff576fpngpng_4a9ef616.webp" },
-  { id: 3, title: "NYC Cocktail Making Class with Master Mixologist", location: "Midtown East, NYC", rating: 4.9, reviews_count: 29, price: 65, vibe: "Social, playful, creative", image_url: "https://media.base44.com/images/public/6b147be044208ac385d3f5c0/907fd7b2176170a20ce02dbbbf6e79f5_media_giftory_com_mixology-class-c5927922-2fe6-4b16-b05c-fbf43668b959jpegjpeg_5b537a52.webp" },
-];
+// Normalize a typed contact into the handle format Atlas uses: phone-looking
+// input like "(510) 921-1585" becomes "+15109211585"; emails and seed ids
+// pass through unchanged.
+function normalizeContactId(raw) {
+  const v = raw.trim();
+  if (!v || v.includes("@") || v.includes(":")) return v;
+  const digits = v.replace(/[^\d]/g, "");
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  if (v.startsWith("+") && digits.length > 6) return `+${digits}`;
+  return v;
+}
 
 function GiftFinder() {
   const [text, setText] = useState("");
-  const [contactId, setContactId] = useState("seed:alex");
+  const [contactId, setContactId] = useState("");
+  const [users, setUsers] = useState([]);
   const [stage, setStage] = useState("input");
   const [profile, setProfile] = useState(null);
   const [results, setResults] = useState([]);
 
   const fetchGifts = useServerFn(listGiftsByContact);
+  const fetchUsers = useServerFn(listUsers);
+
+  // Contact picker is fed by the real Atlas user collection, not a hard-coded list.
+  useEffect(() => {
+    fetchUsers()
+      .then((u) => {
+        setUsers(u);
+        if (u.length > 0) setContactId((prev) => prev || u[0].contact_id);
+      })
+      .catch(() => {});
+  }, []);
 
   const analyze = async () => {
     setStage("loading");
+    const normalized = normalizeContactId(contactId);
     try {
-      const catalog = await fetchGifts({ data: { contact_id: contactId } });
-      const list = catalog && catalog.length > 0 ? catalog : fallback;
-      const { profile: p, results: r } = recommend(text, list);
+      const catalog = await fetchGifts({ data: { contact_id: normalized } });
+      if (!catalog || catalog.length === 0) {
+        setStage("empty");
+        return;
+      }
+      const { profile: p, results: r } = recommend(text, catalog);
       setProfile(p);
       setResults(r);
       setStage("done");
     } catch {
-      const { profile: p, results: r } = recommend(text, fallback);
-      setProfile(p);
-      setResults(r);
-      setStage("done");
+      setStage("empty");
     }
   };
 
@@ -99,10 +119,11 @@ function GiftFinder() {
                     <div className="mt-4">
                       <div className="flex items-center gap-2 text-foreground font-bold mb-2"><User className="h-5 w-5 text-primary" /> Contact</div>
                       <div className="flex flex-wrap gap-2 items-center">
-                        {["seed:alex", "seed:priya", "seed:jordan"].map((c) => (
-                          <button key={c} type="button" onClick={() => setContactId(c)} className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors ${contactId === c ? "bg-primary text-primary-foreground shadow-md" : "bg-muted text-muted-foreground hover:bg-primary/10"}`}>{c}</button>
+                        {users.map((u) => (
+                          <button key={u.contact_id} type="button" onClick={() => setContactId(u.contact_id)} title={u.summary} className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors ${contactId === u.contact_id ? "bg-primary text-primary-foreground shadow-md" : "bg-muted text-muted-foreground hover:bg-primary/10"}`}>{u.contact_id}</button>
                         ))}
-                        <Input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="contact_id" className="h-9 rounded-full max-w-[220px]" />
+                        {users.length === 0 && <span className="text-xs text-muted-foreground">No profiled contacts yet — run the agent, or type a contact id:</span>}
+                        <Input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="phone or contact_id" className="h-9 rounded-full max-w-[220px]" />
                       </div>
                       <p className="mt-2 text-xs text-muted-foreground">Pulls this contact's scraped gift catalog from Atlas (apify-data) and ranks it against the conversation.</p>
                     </div>
@@ -121,6 +142,17 @@ function GiftFinder() {
                     <Loader2 className="h-10 w-10 mx-auto text-primary animate-spin" />
                     <p className="mt-4 font-bold text-foreground">Building the profile...</p>
                     <p className="text-sm text-muted-foreground">Reading personality, generating interests, scoring content</p>
+                  </div>
+                )}
+                {stage === "empty" && (
+                  <div className="py-16 text-center">
+                    <Gift className="h-10 w-10 mx-auto text-muted-foreground" />
+                    <p className="mt-4 font-bold text-foreground">No scraped gifts for {normalizeContactId(contactId)} yet</p>
+                    <p className="mt-1 text-sm text-muted-foreground max-w-md mx-auto">
+                      The hourly Apify scout fills the catalog once this contact has a profile. Trigger it now with:
+                      <code className="block mt-2 bg-muted rounded-lg px-3 py-2 text-xs text-foreground">curl -X POST localhost:5002/content/{normalizeContactId(contactId) || "{contact}"}/refresh</code>
+                    </p>
+                    <Button variant="outline" onClick={() => setStage("input")} className="mt-6 rounded-full gap-2"><RotateCcw className="h-4 w-4" /> Back</Button>
                   </div>
                 )}
                 {stage === "done" && profile && (

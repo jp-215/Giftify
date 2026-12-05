@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { fetchApifyDocs } from "@/lib/mongo.server";
+import { fetchApifyDocs, fetchUserDocs } from "@/lib/mongo.server";
 
 // Reads the scraped Giftory catalog from MongoDB Atlas (giftify.apify-data)
 // over the official Node `mongodb` driver via MONGODB_URI (see mongo.server.js).
@@ -73,6 +73,25 @@ export const listExperiences = createServerFn({ method: "GET" }).handler(async (
     // fall through to the built-in fallback
   }
   return await context.getBase44().entities.Experience.list();
+});
+
+// All profiled contacts from the Atlas `user` collection, for the GiftFinder
+// contact picker. Falls back to [] (never sample data) so the UI can show an
+// honest empty state.
+export const listUsers = createServerFn({ method: "GET" }).handler(async () => {
+  try {
+    const docs = await fetchUserDocs();
+    return docs
+      .map((u) => ({
+        contact_id: str(u.contact_id || u._id),
+        summary: str(u.summary),
+        gift_ideas: Array.isArray(u.gift_ideas) ? u.gift_ideas.slice(0, 5).map(str) : [],
+        updated_at: str(u.updated_at),
+      }))
+      .filter((u) => u.contact_id);
+  } catch {
+    return [];
+  }
 });
 
 export const listGiftsByContact = createServerFn({ method: "GET" })
