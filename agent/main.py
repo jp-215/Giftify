@@ -244,6 +244,15 @@ async def get_personality(contact_id: str) -> Dict[str, Any]:
     return {"contact_id": contact_id, "personality": traits, "count": len(traits)}
 
 
+@app.get("/content")
+async def list_content(limit: int = 200) -> Dict[str, Any]:
+    """List scraped gift items across all contacts (frontend catalog feed)."""
+    items = db.collection("apify-data").find()
+    items.sort(key=lambda c: c.get("scraped_at", 0), reverse=True)
+    items = items[:max(1, min(limit, 1000))]
+    return {"content": items, "count": len(items)}
+
+
 @app.get("/content/{contact_id}")
 async def get_content(contact_id: str) -> Dict[str, Any]:
     """Get scraped gift items (apify-data collection) saved for one contact."""
