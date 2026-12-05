@@ -34,7 +34,9 @@ the message-derived and social-derived interests.
 
 Rules:
 - Work on at most the top 3 interests by confidence.
-- For each interest: call run_apify_actor with a focused search query (e.g. "handmade gifts for home cooks small shop 2026"), review the results, then call save_content for the 2-3 genuinely good items. Include the result URL when available.
+- For each interest, lead with trends, not plain web search: call scrape_gift_trends (tiktok or instagram) with a hashtag like "<interest>gifts" or "giftideas" to see what people are actually buying right now. Then call run_apify_actor (web search) to find small-shop purchase links for the trending concepts that fit this contact.
+- Call save_content for the 2-3 genuinely good items per interest. Include the result URL when available, and mention in the summary when an item reflects a current TikTok/IG trend.
+- If a trends call errors or returns nothing useful, fall back to run_apify_actor web search alone.
 - Skip sponsored junk, dead results, big-box listings, and anything that doesn't fit the contact.
 - Work sequentially: one tool call at a time, finish one interest before starting the next.
 - When done, reply with a one-line summary of what you saved. Do not save more than 10 items total."""

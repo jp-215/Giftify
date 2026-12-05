@@ -63,6 +63,37 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "scrape_gift_trends",
+        "description": (
+            "Scrape trending gift content from TikTok or Instagram by hashtag "
+            "— what people are actually buying and recommending right now. "
+            "Prefer this over plain web search for discovering CURRENT gift "
+            "trends; then use run_apify_actor (web search) to find small-shop "
+            "purchase links for the trending ideas. Good hashtags: giftideas, "
+            "tiktokmademebuyit, giftguide2026, or '<interest>gifts' like "
+            "cookinggifts."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string",
+                    "enum": ["tiktok", "instagram"],
+                    "description": "Which platform to pull trends from.",
+                },
+                "hashtag": {
+                    "type": "string",
+                    "description": "Hashtag without the # prefix, e.g. 'giftideas'.",
+                },
+                "max_items": {
+                    "type": "integer",
+                    "description": "Max trending posts to return (default 8).",
+                },
+            },
+            "required": ["platform", "hashtag"],
+        },
+    },
+    {
         "name": "scrape_social_profile",
         "description": (
             "Scrape a contact's public Instagram, TikTok, or Facebook profile "
@@ -242,6 +273,38 @@ def scrape_social_profile(platform: str, handle: str) -> Dict[str, Any]:
             "profile": _trim(result.get("items", []))}
 
 
+def scrape_gift_trends(platform: str, hashtag: str,
+                       max_items: int = 8) -> Dict[str, Any]:
+    """
+    Scrape trending posts for a hashtag on TikTok or Instagram.
+
+    Args:
+        platform: 'tiktok' or 'instagram'.
+        hashtag: Hashtag without the # prefix.
+        max_items: Max posts to return.
+
+    Returns:
+        {"trends": [...]} trimmed post data, or {"error": "..."}.
+    """
+    hashtag = hashtag.lstrip("#")
+    actors = {
+        "tiktok": (Config.APIFY_TIKTOK_ACTOR,
+                   {"hashtags": [hashtag], "resultsPerPage": max_items,
+                    "shouldDownloadVideos": False, "shouldDownloadCovers": False,
+                    "shouldDownloadSubtitles": False}),
+        "instagram": (Config.APIFY_IG_HASHTAG_ACTOR,
+                      {"hashtags": [hashtag], "resultsLimit": max_items}),
+    }
+    if platform not in actors:
+        return {"error": f"Unknown platform: {platform}"}
+    actor_id, run_input = actors[platform]
+    result = run_apify_actor(actor_id, run_input, max_items=max_items)
+    if "error" in result:
+        return result
+    return {"platform": platform, "hashtag": hashtag,
+            "trends": _trim(result.get("items", []))}
+
+
 def save_interest(contact_id: str, topic: str, confidence: float,
                   evidence: Optional[List[str]] = None) -> Dict[str, Any]:
     """
@@ -317,6 +380,12 @@ def execute_tool(name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
                 actor_id=tool_input.get("actor_id") or Config.APIFY_SEARCH_ACTOR,
                 run_input=tool_input.get("run_input", {}),
                 max_items=int(tool_input.get("max_items", 10)),
+            )
+        if name == "scrape_gift_trends":
+            return scrape_gift_trends(
+                platform=tool_input["platform"],
+                hashtag=tool_input["hashtag"],
+                max_items=int(tool_input.get("max_items", 8)),
             )
         if name == "scrape_social_profile":
             return scrape_social_profile(

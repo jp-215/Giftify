@@ -39,9 +39,11 @@ const fallback = [
 const vibes = ["All", "Romantic", "Foodie", "Thrilling", "Cozy", "Social"];
 
 function Experiences() {
+  const { q } = Route.useSearch();
   const [exps, setExps] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(q || "");
+  useEffect(() => { setQuery(q || ""); }, [q]);
   const [vibe, setVibe] = useState("All");
   const [sort, setSort] = useState("popular");
 
@@ -165,4 +167,8 @@ function Experiences() {
   );
 }
 
-export const Route = createFileRoute("/Experiences")({ component: Experiences, ssr: false });
+export const Route = createFileRoute("/Experiences")({
+  component: Experiences,
+  ssr: false,
+  validateSearch: (search) => ({ q: typeof search.q === "string" ? search.q : undefined }),
+});

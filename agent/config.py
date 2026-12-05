@@ -28,6 +28,8 @@ class Config:
     APIFY_INSTAGRAM_ACTOR = os.getenv('APIFY_INSTAGRAM_ACTOR', 'apify/instagram-profile-scraper')
     APIFY_TIKTOK_ACTOR = os.getenv('APIFY_TIKTOK_ACTOR', 'clockworks/tiktok-scraper')
     APIFY_FACEBOOK_ACTOR = os.getenv('APIFY_FACEBOOK_ACTOR', 'apify/facebook-pages-scraper')
+    # Hashtag/trend scrapers for trending-gift discovery
+    APIFY_IG_HASHTAG_ACTOR = os.getenv('APIFY_IG_HASHTAG_ACTOR', 'apify/instagram-hashtag-scraper')
     # Max seconds a synchronous actor run may take.
     APIFY_RUN_TIMEOUT = int(os.getenv('APIFY_RUN_TIMEOUT', '120'))
     # Seconds between content scout cycles (default: hourly).

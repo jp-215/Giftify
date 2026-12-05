@@ -185,7 +185,7 @@ function GiftFinder() {
           {[
             { icon: ShieldCheck, t: "Private by design", d: "Your conversations stay yours. Nothing is shared or sold." },
             { icon: Brain, t: "Three signal sources", d: "Personality, interests, and content vibes drive every match." },
-            { icon: Gift, t: "Ready to send", d: "Every pick is an e-voucher that never expires." },
+            { icon: Gift, t: "Small-shop sourced", d: "Picks come from independent makers and shops scraped hourly." },
           ].map((f, i) => (
             <AnimatedElement key={f.t} delay={i * 100}>
               <div className="h-full backdrop-blur-xl bg-card/80 border border-border/60 rounded-2xl p-6 shadow-lg hover:-translate-y-1.5 hover:shadow-xl transition-all duration-500">
