@@ -1,11 +1,12 @@
 """
-Giftify Intelligence Agent API (port 5000).
+Giftify Intelligence Agent API (port 5002 by default; AGENT_PORT overrides).
 
 Receives messages from the watchdog, stores them in the local document store,
 and runs the Claude profiler to build per-contact intelligence profiles
 (interests, personality, communication style, gift ideas).
 """
 import logging
+import os
 import time
 from typing import Any, Dict, List, Optional
 
@@ -15,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from config import Config
+from core import scheduler
+from core.content_agent import scout_content_for_contact
 from core.profiler import profile_contact
 from storage.store import db
 
@@ -66,9 +69,14 @@ class IngestResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     model: str
+    storage_backend: str
     messages_stored: int
     contacts_tracked: int
     profiles_built: int
+    users_stored: int
+    interests_stored: int
+    personality_traits_stored: int
+    apify_data_items: int
 
 
 # ── Helpers ────────────────────────────────────────────────────────────
@@ -118,9 +126,14 @@ async def health() -> HealthResponse:
     return HealthResponse(
         status="healthy",
         model=Config.CLAUDE_MODEL,
+        storage_backend=db.backend,
         messages_stored=db.collection("messages").count(),
         contacts_tracked=db.collection("contacts").count(),
         profiles_built=db.collection("profiles").count(),
+        users_stored=db.collection("user").count(),
+        interests_stored=db.collection("interests").count(),
+        personality_traits_stored=db.collection("personality").count(),
+        apify_data_items=db.collection("apify-data").count(),
     )
 
 
@@ -204,6 +217,58 @@ async def get_profile(contact_id: str) -> Dict[str, Any]:
     return profile
 
 
+# ── Intelligence collections (MongoDB Atlas schema) ────────────────────
+
+@app.get("/users/{contact_id}")
+async def get_user(contact_id: str) -> Dict[str, Any]:
+    """Get the user collection document for one contact."""
+    user = db.collection("user").find_one({"_id": contact_id})
+    if not user:
+        raise HTTPException(status_code=404, detail=f"No user doc yet for {contact_id}")
+    return user
+
+
+@app.get("/interests/{contact_id}")
+async def get_interests(contact_id: str) -> Dict[str, Any]:
+    """Get the interests collection entries for one contact."""
+    interests = db.collection("interests").find({"contact_id": contact_id})
+    interests.sort(key=lambda i: i.get("confidence", 0), reverse=True)
+    return {"contact_id": contact_id, "interests": interests, "count": len(interests)}
+
+
+@app.get("/personality/{contact_id}")
+async def get_personality(contact_id: str) -> Dict[str, Any]:
+    """Get the personality collection entries for one contact."""
+    traits = db.collection("personality").find({"contact_id": contact_id})
+    traits.sort(key=lambda t: t.get("confidence", 0), reverse=True)
+    return {"contact_id": contact_id, "personality": traits, "count": len(traits)}
+
+
+@app.get("/content/{contact_id}")
+async def get_content(contact_id: str) -> Dict[str, Any]:
+    """Get scraped gift items (apify-data collection) saved for one contact."""
+    items = db.collection("apify-data").find({"contact_id": contact_id})
+    items.sort(key=lambda c: c.get("scraped_at", 0), reverse=True)
+    return {"contact_id": contact_id, "content": items, "count": len(items)}
+
+
+@app.post("/content/{contact_id}/refresh")
+async def refresh_content(contact_id: str, background_tasks: BackgroundTasks) -> Dict[str, Any]:
+    """
+    Trigger the agentic content scout for one contact now, outside the
+    hourly schedule. Runs in the background; poll GET /content/{contact_id}.
+    """
+    if not Config.APIFY_API_TOKEN:
+        raise HTTPException(status_code=503, detail="APIFY_API_TOKEN is not configured")
+    if not db.collection("interests").find_one({"contact_id": contact_id}):
+        raise HTTPException(
+            status_code=409,
+            detail=f"No interests stored for {contact_id} yet — profile them first",
+        )
+    background_tasks.add_task(scout_content_for_contact, contact_id)
+    return {"contact_id": contact_id, "scout_queued": True}
+
+
 @app.post("/profiles/{contact_id}/refresh")
 async def refresh_profile(contact_id: str) -> Dict[str, Any]:
     """
@@ -232,6 +297,10 @@ async def refresh_profile(contact_id: str) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    print("Starting Giftify Intelligence Agent on port 5000...")
+    # Default to 5002: macOS AirPlay Receiver (ControlCenter) occupies 5000.
+    port = int(os.getenv("AGENT_PORT", "5002"))
+    print(f"Starting Giftify Intelligence Agent on port {port}...")
     print(f"Model: {Config.CLAUDE_MODEL}")
-    uvicorn.run(app, host="0.0.0.0", port=5000, log_level="info")
+    print(f"Storage: {db.backend}")
+    scheduler.start()
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")

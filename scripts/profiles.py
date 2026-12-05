@@ -11,7 +11,7 @@ from typing import Any, Dict
 
 import requests
 
-AGENT_API_URL = os.getenv("AGENT_API_URL", "http://127.0.0.1:5000")
+AGENT_API_URL = os.getenv("AGENT_API_URL", "http://127.0.0.1:5002")
 
 
 def render_profile(profile: Dict[str, Any]) -> None:

@@ -1,16 +1,35 @@
 """
-Local document store with a MongoDB-shaped interface.
+Document store with a MongoDB-shaped interface and two backends.
 
-Backed by a single SQLite file so the service has zero external dependencies.
-When the real MongoDB schema lands, this is the ONLY file that changes:
-swap the SQLite implementation for pymongo while keeping the same
-collection(...).insert_one / find / find_one / replace_one / update_one API.
+When MONGODB_URI is set (MongoDB Atlas), all collections live in Atlas via
+pymongo. Otherwise everything falls back to a single local SQLite file so the
+service still has zero external dependencies for local development.
+
+Both backends expose the same API:
+    db.collection(name).insert_one / replace_one / update_one /
+    find_one / find / count / max_int_id
+
+Collections used by Giftify:
+    messages, contacts, profiles            — core ingest + profiling
+    user, interests, personality, apify-data — intelligence collections (Atlas
+    schema; one user has many interests, apify-data holds scraped gift items)
 """
 import json
+import logging
 import os
 import sqlite3
 from threading import Lock
 from typing import Any, Dict, List, Optional
+
+from dotenv import load_dotenv
+
+# Load agent/.env regardless of which module imports the store first
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
+
+logger = logging.getLogger(__name__)
+
+MONGODB_URI = os.getenv("MONGODB_URI")
+MONGODB_DB = os.getenv("MONGODB_DB", "giftify")
 
 DB_PATH = os.getenv(
     "GIFTIFY_DB_PATH",
@@ -19,6 +38,8 @@ DB_PATH = os.getenv(
 
 _lock = Lock()
 
+
+# ── SQLite backend ─────────────────────────────────────────────────────
 
 def _connect() -> sqlite3.Connection:
     """
@@ -61,7 +82,7 @@ def _matches(doc: Dict[str, Any], filter: Optional[Dict[str, Any]]) -> bool:
     return all(doc.get(key) == value for key, value in filter.items())
 
 
-class Collection:
+class SQLiteCollection:
     """A named document collection, mirroring pymongo's Collection API subset."""
 
     def __init__(self, name: str):
@@ -244,20 +265,190 @@ class Collection:
                 conn.close()
 
 
-class Database:
-    """Mongo-shaped database handle: db.collection(name) returns a Collection."""
+class SQLiteDatabase:
+    """SQLite-backed database handle: db.collection(name) returns a collection."""
 
-    def collection(self, name: str) -> Collection:
+    backend = "sqlite"
+
+    def collection(self, name: str) -> SQLiteCollection:
         """
         Get a handle to a named collection.
 
         Args:
-            name: Collection name (e.g. "messages", "contacts", "profiles").
+            name: Collection name (e.g. "messages", "interests", "content").
 
         Returns:
-            Collection instance bound to that name.
+            SQLiteCollection instance bound to that name.
         """
-        return Collection(name)
+        return SQLiteCollection(name)
 
 
-db = Database()
+# ── MongoDB Atlas backend ──────────────────────────────────────────────
+
+class MongoCollection:
+    """Thin adapter over a pymongo collection exposing the Giftify store API."""
+
+    def __init__(self, col: Any):
+        self._col = col
+        self.name = col.name
+
+    def insert_one(self, doc: Dict[str, Any]) -> bool:
+        """
+        Insert a document; returns False on duplicate _id (idempotent ingest).
+
+        Args:
+            doc: Document with a required "_id" field.
+
+        Returns:
+            True if inserted, False if a document with the same _id exists.
+
+        Raises:
+            ValueError: If the document has no _id field.
+        """
+        from pymongo.errors import DuplicateKeyError
+        if "_id" not in doc:
+            raise ValueError(f"insert_one into '{self.name}' requires an _id field")
+        try:
+            self._col.insert_one({**doc, "_id": str(doc["_id"])})
+            return True
+        except DuplicateKeyError:
+            return False
+
+    def replace_one(self, _id: str, doc: Dict[str, Any]) -> bool:
+        """
+        Insert or fully replace the document with the given _id (upsert).
+
+        Args:
+            _id: Document id.
+            doc: Full replacement document ("_id" is forced to match).
+
+        Returns:
+            True on success.
+        """
+        self._col.replace_one(
+            {"_id": str(_id)}, {**doc, "_id": str(_id)}, upsert=True
+        )
+        return True
+
+    def update_one(self, _id: str, fields: Dict[str, Any]) -> bool:
+        """
+        Merge fields into an existing document.
+
+        Args:
+            _id: Document id.
+            fields: Fields to set on the document.
+
+        Returns:
+            True if the document existed and was updated, False otherwise.
+        """
+        result = self._col.update_one({"_id": str(_id)}, {"$set": fields})
+        return result.matched_count > 0
+
+    def find_one(self, filter: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """
+        Return the first document matching an equality filter, or None.
+
+        Args:
+            filter: Equality filter ({"_id": ...} uses the primary index).
+
+        Returns:
+            The matching document, or None if no document matches.
+        """
+        query = dict(filter) if filter else {}
+        if "_id" in query:
+            query["_id"] = str(query["_id"])
+        return self._col.find_one(query)
+
+    def find(self, filter: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """
+        Return all documents matching an equality filter.
+
+        Args:
+            filter: Mapping of field name to required value. None returns all.
+
+        Returns:
+            List of matching documents (empty list if none).
+        """
+        return list(self._col.find(dict(filter) if filter else {}))
+
+    def count(self, filter: Optional[Dict[str, Any]] = None) -> int:
+        """
+        Count documents matching an equality filter.
+
+        Args:
+            filter: Mapping of field name to required value. None counts all.
+
+        Returns:
+            Number of matching documents.
+        """
+        return self._col.count_documents(dict(filter) if filter else {})
+
+    def max_int_id(self) -> int:
+        """
+        Return the largest _id interpreted as an integer (0 if empty).
+
+        Used for the ingest watermark, where _id is the chat.db ROWID.
+
+        Returns:
+            Max integer _id in this collection, or 0.
+        """
+        pipeline = [
+            {"$group": {
+                "_id": None,
+                "max_id": {"$max": {
+                    "$convert": {"input": "$_id", "to": "long", "onError": 0}
+                }},
+            }}
+        ]
+        rows = list(self._col.aggregate(pipeline))
+        return int(rows[0]["max_id"]) if rows and rows[0]["max_id"] is not None else 0
+
+
+class MongoDatabase:
+    """MongoDB Atlas database handle: db.collection(name) returns a collection."""
+
+    backend = "mongodb"
+
+    def __init__(self, uri: str, db_name: str):
+        from pymongo import MongoClient
+        self._client = MongoClient(uri, serverSelectionTimeoutMS=10000)
+        self._db = self._client[db_name]
+
+    def collection(self, name: str) -> MongoCollection:
+        """
+        Get a handle to a named collection.
+
+        Args:
+            name: Collection name (e.g. "messages", "interests", "content").
+
+        Returns:
+            MongoCollection instance bound to that name.
+        """
+        return MongoCollection(self._db[name])
+
+
+def _build_db() -> Any:
+    """
+    Select the storage backend from the environment.
+
+    Returns:
+        MongoDatabase if MONGODB_URI is set and pymongo connects,
+        otherwise SQLiteDatabase.
+    """
+    if MONGODB_URI:
+        try:
+            mongo = MongoDatabase(MONGODB_URI, MONGODB_DB)
+            # Force a round-trip now so a bad URI fails at startup, not mid-ingest
+            mongo._client.admin.command("ping")
+            logger.info("Storage backend: MongoDB Atlas (db=%s)", MONGODB_DB)
+            return mongo
+        except Exception as e:
+            logger.error(
+                "MONGODB_URI is set but connection failed (%s). "
+                "Falling back to local SQLite store.", e,
+            )
+    logger.info("Storage backend: local SQLite (%s)", DB_PATH)
+    return SQLiteDatabase()
+
+
+db = _build_db()

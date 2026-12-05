@@ -149,6 +149,71 @@ Return the full updated profile JSON."""
         return None
 
 
+def _slug(text: str) -> str:
+    """
+    Normalize a topic/trait into a stable document-id fragment.
+
+    Args:
+        text: Raw topic or trait string from the profile.
+
+    Returns:
+        Lowercase, hyphenated slug.
+    """
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "unknown"
+
+
+def _sync_intelligence_collections(contact_id: str, profile: Dict[str, Any]) -> None:
+    """
+    Fan the profile out into the Atlas schema's dedicated collections.
+
+    user        — one doc per contact: summary, style, relationship, gift ideas
+    interests   — many per user: what the person is interested in
+    personality — many per user: what they're enthusiastic about
+
+    Interest/personality documents are upserted keyed on "<contact_id>:<slug>"
+    so re-profiling updates confidence in place.
+
+    Args:
+        contact_id: The contact's handle.
+        profile: The freshly updated profile document.
+    """
+    now = time.time()
+    db.collection("user").replace_one(contact_id, {
+        "contact_id": contact_id,
+        "summary": profile.get("summary", ""),
+        "communication_style": profile.get("communication_style", {}),
+        "relationship_context": profile.get("relationship_context", ""),
+        "gift_ideas": profile.get("gift_ideas", []),
+        "messages_analyzed": profile.get("messages_analyzed", 0),
+        "profile_version": profile.get("version", 0),
+        "updated_at": now,
+    })
+    interests_col = db.collection("interests")
+    for item in profile.get("interests", []):
+        topic = item.get("topic")
+        if not topic:
+            continue
+        interests_col.replace_one(f"{contact_id}:{_slug(topic)}", {
+            "contact_id": contact_id,
+            "topic": topic,
+            "confidence": item.get("confidence", 0),
+            "evidence": item.get("evidence", []),
+            "updated_at": now,
+        })
+
+    personality_col = db.collection("personality")
+    for item in profile.get("personality_traits", []):
+        trait = item.get("trait")
+        if not trait:
+            continue
+        personality_col.replace_one(f"{contact_id}:{_slug(trait)}", {
+            "contact_id": contact_id,
+            "trait": trait,
+            "confidence": item.get("confidence", 0),
+            "updated_at": now,
+        })
+
+
 def profile_contact(contact_id: str, force: bool = False) -> Optional[Dict[str, Any]]:
     """
     Update a contact's intelligence profile from their unanalyzed messages.
@@ -194,6 +259,7 @@ def profile_contact(contact_id: str, force: bool = False) -> Optional[Dict[str, 
     updated["last_updated"] = time.time()
     updated["version"] = existing.get("version", 0) + 1
     profiles_col.replace_one(contact_id, updated)
+    _sync_intelligence_collections(contact_id, updated)
 
     for msg in batch:
         messages_col.update_one(msg["_id"], {"analyzed": True})

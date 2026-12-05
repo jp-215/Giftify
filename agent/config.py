@@ -17,6 +17,20 @@ class Config:
     # Services
     BRIDGE_SERVER_URL = os.getenv('BRIDGE_SERVER_URL', 'http://localhost:5001')
 
+    # MongoDB Atlas (read by storage/store.py; listed here for documentation)
+    MONGODB_URI = os.getenv('MONGODB_URI')
+    MONGODB_DB = os.getenv('MONGODB_DB', 'giftify')
+
+    # Apify agentic tooling
+    APIFY_API_TOKEN = os.getenv('APIFY_API_TOKEN')
+    APIFY_SEARCH_ACTOR = os.getenv('APIFY_SEARCH_ACTOR', 'apify/google-search-scraper')
+    # Max seconds a synchronous actor run may take.
+    APIFY_RUN_TIMEOUT = int(os.getenv('APIFY_RUN_TIMEOUT', '120'))
+    # Seconds between content scout cycles (default: hourly).
+    CONTENT_REFRESH_INTERVAL = int(os.getenv('CONTENT_REFRESH_INTERVAL', '3600'))
+    # Contacts scouted per cycle, strongest interests first.
+    CONTENT_MAX_CONTACTS_PER_CYCLE = int(os.getenv('CONTENT_MAX_CONTACTS_PER_CYCLE', '5'))
+
     # Profiling behavior
     # Run the profiler once a contact accumulates this many unanalyzed messages.
     PROFILE_BATCH_SIZE = int(os.getenv('PROFILE_BATCH_SIZE', '5'))
