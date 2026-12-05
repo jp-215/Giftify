@@ -1,0 +1,237 @@
+"""
+Giftify Intelligence Agent API (port 5000).
+
+Receives messages from the watchdog, stores them in the local document store,
+and runs the Claude profiler to build per-contact intelligence profiles
+(interests, personality, communication style, gift ideas).
+"""
+import logging
+import time
+from typing import Any, Dict, List, Optional
+
+import uvicorn
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from config import Config
+from core.profiler import profile_contact
+from storage.store import db
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("giftify-agent")
+
+Config.validate()
+
+app = FastAPI(
+    title="Giftify Intelligence Agent",
+    version="1.0.0",
+    description="Builds personality and interest profiles from iMessage conversations",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ── Pydantic models ────────────────────────────────────────────────────
+
+class IncomingMessage(BaseModel):
+    rowid: int
+    contact_id: str
+    chat_id: Optional[str] = None
+    text: str
+    is_from_me: bool
+    timestamp: float
+
+
+class IngestRequest(BaseModel):
+    messages: List[IncomingMessage]
+
+
+class IngestResponse(BaseModel):
+    ingested: int
+    duplicates: int
+    contacts_queued_for_profiling: List[str]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    model: str
+    messages_stored: int
+    contacts_tracked: int
+    profiles_built: int
+
+
+# ── Helpers ────────────────────────────────────────────────────────────
+
+def _upsert_contact(contact_id: str, timestamp: float) -> None:
+    """
+    Create or update the contact document for a handle.
+
+    Args:
+        contact_id: Phone number or email of the contact.
+        timestamp: Unix timestamp of the message being ingested.
+    """
+    contacts = db.collection("contacts")
+    existing = contacts.find_one({"_id": contact_id})
+    if existing:
+        contacts.update_one(contact_id, {
+            "last_message_at": max(existing.get("last_message_at", 0), timestamp),
+            "message_count": existing.get("message_count", 0) + 1,
+        })
+    else:
+        contacts.replace_one(contact_id, {
+            "first_seen": timestamp,
+            "last_message_at": timestamp,
+            "message_count": 1,
+        })
+
+
+def _run_profiler(contact_id: str, force: bool = False) -> None:
+    """
+    Background task wrapper around profile_contact with error logging.
+
+    Args:
+        contact_id: Contact handle to profile.
+        force: Bypass the batch-size threshold.
+    """
+    try:
+        profile_contact(contact_id, force=force)
+    except RuntimeError as e:
+        logger.error("Profiling failed for %s: %s", contact_id, e)
+
+
+# ── Endpoints ──────────────────────────────────────────────────────────
+
+@app.get("/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    """Health check with store statistics."""
+    return HealthResponse(
+        status="healthy",
+        model=Config.CLAUDE_MODEL,
+        messages_stored=db.collection("messages").count(),
+        contacts_tracked=db.collection("contacts").count(),
+        profiles_built=db.collection("profiles").count(),
+    )
+
+
+@app.get("/ingest/watermark")
+async def get_watermark() -> Dict[str, int]:
+    """Highest chat.db ROWID already ingested; the watchdog resumes from here."""
+    return {"watermark": db.collection("messages").max_int_id()}
+
+
+@app.post("/ingest/messages", response_model=IngestResponse)
+async def ingest_messages(request: IngestRequest, background_tasks: BackgroundTasks) -> IngestResponse:
+    """
+    Ingest a batch of messages from the watchdog.
+
+    Dedupes on chat.db ROWID, upserts contact records, and queues profiling
+    for any contact that crossed the unanalyzed-message threshold.
+    """
+    messages_col = db.collection("messages")
+    ingested = 0
+    duplicates = 0
+    touched_contacts: set = set()
+
+    for msg in request.messages:
+        inserted = messages_col.insert_one({
+            "_id": msg.rowid,
+            "contact_id": msg.contact_id,
+            "chat_id": msg.chat_id,
+            "text": msg.text,
+            "is_from_me": msg.is_from_me,
+            "timestamp": msg.timestamp,
+            "analyzed": False,
+            "ingested_at": time.time(),
+        })
+        if inserted:
+            ingested += 1
+            _upsert_contact(msg.contact_id, msg.timestamp)
+            touched_contacts.add(msg.contact_id)
+        else:
+            duplicates += 1
+
+    queued: List[str] = []
+    for contact_id in touched_contacts:
+        pending = messages_col.count({"contact_id": contact_id, "analyzed": False})
+        if pending >= Config.PROFILE_BATCH_SIZE:
+            background_tasks.add_task(_run_profiler, contact_id)
+            queued.append(contact_id)
+
+    logger.info(
+        "Ingested %d messages (%d duplicates), profiling queued for %s",
+        ingested, duplicates, queued or "nobody",
+    )
+    return IngestResponse(
+        ingested=ingested,
+        duplicates=duplicates,
+        contacts_queued_for_profiling=queued,
+    )
+
+
+@app.get("/contacts")
+async def list_contacts() -> Dict[str, Any]:
+    """List all tracked contacts with message counts."""
+    contacts = db.collection("contacts").find()
+    contacts.sort(key=lambda c: c.get("last_message_at", 0), reverse=True)
+    return {"contacts": contacts, "count": len(contacts)}
+
+
+@app.get("/profiles")
+async def list_profiles() -> Dict[str, Any]:
+    """List every intelligence profile built so far."""
+    profiles = db.collection("profiles").find()
+    profiles.sort(key=lambda p: p.get("last_updated") or 0, reverse=True)
+    return {"profiles": profiles, "count": len(profiles)}
+
+
+@app.get("/profiles/{contact_id}")
+async def get_profile(contact_id: str) -> Dict[str, Any]:
+    """Get the intelligence profile for one contact."""
+    profile = db.collection("profiles").find_one({"_id": contact_id})
+    if not profile:
+        raise HTTPException(status_code=404, detail=f"No profile yet for {contact_id}")
+    return profile
+
+
+@app.post("/profiles/{contact_id}/refresh")
+async def refresh_profile(contact_id: str) -> Dict[str, Any]:
+    """
+    Force a profiling run for a contact, even below the batch threshold.
+
+    Runs synchronously so the caller gets the updated profile back.
+    """
+    if not db.collection("contacts").find_one({"_id": contact_id}):
+        raise HTTPException(status_code=404, detail=f"Unknown contact {contact_id}")
+
+    try:
+        updated = profile_contact(contact_id, force=True)
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    if updated is None:
+        profile = db.collection("profiles").find_one({"_id": contact_id})
+        if profile:
+            return {"profile": profile, "updated": False,
+                    "reason": "No new messages to analyze"}
+        raise HTTPException(
+            status_code=409,
+            detail="No messages available to build a profile from",
+        )
+    return {"profile": updated, "updated": True}
+
+
+if __name__ == "__main__":
+    print("Starting Giftify Intelligence Agent on port 5000...")
+    print(f"Model: {Config.CLAUDE_MODEL}")
+    uvicorn.run(app, host="0.0.0.0", port=5000, log_level="info")
