@@ -20,6 +20,11 @@ import sqlite3
 from threading import Lock
 from typing import Any, Dict, List, Optional
 
+from dotenv import load_dotenv
+
+# Load agent/.env regardless of which module imports the store first
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
+
 logger = logging.getLogger(__name__)
 
 MONGODB_URI = os.getenv("MONGODB_URI")
