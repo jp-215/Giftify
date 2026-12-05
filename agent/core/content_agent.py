@@ -26,6 +26,12 @@ CONTENT_SYSTEM_PROMPT = """You are Giftify's content scout. You are given one co
 
 Strongly prefer smaller e-commerce stores, independent makers, and small business shops (Etsy sellers, boutique brands, local shops) over big-box retailers — Giftify's angle is gifts people can't find on the first page of Amazon.
 
+If the contact has social_profiles listed, start there: call
+scrape_social_profile for each (at most 2 profiles), read the bio and recent
+post captions, and call save_interest for up to 3 interests the social data
+reveals (cite the posts as evidence). Then run gift searches informed by BOTH
+the message-derived and social-derived interests.
+
 Rules:
 - Work on at most the top 3 interests by confidence.
 - For each interest: call run_apify_actor with a focused search query (e.g. "handmade gifts for home cooks small shop 2026"), review the results, then call save_content for the 2-3 genuinely good items. Include the result URL when available.
@@ -62,12 +68,16 @@ def scout_content_for_contact(contact_id: str) -> Optional[Dict[str, Any]]:
         for i in interests[:5]
     ]
 
+    user_doc = db.collection("user").find_one({"_id": contact_id}) or {}
+    social_profiles = user_doc.get("social_profiles", [])
+
     client = Anthropic(api_key=Config.ANTHROPIC_API_KEY)
     messages: List[Dict[str, Any]] = [{
         "role": "user",
         "content": (
             f"Contact: {contact_id}\n"
-            f"Interests (strongest first):\n{json.dumps(interest_brief, indent=2)}\n\n"
+            f"Interests (strongest first):\n{json.dumps(interest_brief, indent=2)}\n"
+            f"social_profiles: {json.dumps(social_profiles)}\n\n"
             "Find and save gift-relevant content for this contact."
         ),
     }]

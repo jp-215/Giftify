@@ -24,6 +24,10 @@ class Config:
     # Apify agentic tooling
     APIFY_API_TOKEN = os.getenv('APIFY_API_TOKEN')
     APIFY_SEARCH_ACTOR = os.getenv('APIFY_SEARCH_ACTOR', 'apify/google-search-scraper')
+    # Social profile scrapers, used when a contact's messages tag a profile
+    APIFY_INSTAGRAM_ACTOR = os.getenv('APIFY_INSTAGRAM_ACTOR', 'apify/instagram-profile-scraper')
+    APIFY_TIKTOK_ACTOR = os.getenv('APIFY_TIKTOK_ACTOR', 'clockworks/tiktok-scraper')
+    APIFY_FACEBOOK_ACTOR = os.getenv('APIFY_FACEBOOK_ACTOR', 'apify/facebook-pages-scraper')
     # Max seconds a synchronous actor run may take.
     APIFY_RUN_TIMEOUT = int(os.getenv('APIFY_RUN_TIMEOUT', '120'))
     # Seconds between content scout cycles (default: hourly).

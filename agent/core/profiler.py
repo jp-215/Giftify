@@ -16,6 +16,7 @@ import anthropic
 from anthropic import Anthropic
 
 from config import Config
+from core.social import extract_social_handles
 from storage.store import db
 
 logger = logging.getLogger(__name__)
@@ -262,6 +263,15 @@ def profile_contact(contact_id: str, force: bool = False) -> Optional[Dict[str, 
     updated["version"] = existing.get("version", 0) + 1
     profiles_col.replace_one(contact_id, updated)
     _sync_intelligence_collections(contact_id, updated)
+
+    # Social tags in the conversation are an extra intelligence source: store
+    # them on the user doc so the content scout can scrape those profiles.
+    handles = extract_social_handles(
+        messages_col.find({"contact_id": contact_id})
+    )
+    if handles:
+        db.collection("user").update_one(contact_id, {"social_profiles": handles})
+        logger.info("Found %d social profiles for %s", len(handles), contact_id)
 
     for msg in batch:
         messages_col.update_one(msg["_id"], {"analyzed": True})

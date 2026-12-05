@@ -15,8 +15,9 @@ Tools:
 import hashlib
 import json
 import logging
+import re
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -59,6 +60,52 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
             },
             "required": ["run_input"],
+        },
+    },
+    {
+        "name": "scrape_social_profile",
+        "description": (
+            "Scrape a contact's public Instagram, TikTok, or Facebook profile "
+            "via Apify as an extra intelligence source. Returns bio, stats, "
+            "and recent post captions. Use when the contact's user doc lists "
+            "social_profiles; derive interests from what they post."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string",
+                    "enum": ["instagram", "tiktok", "facebook"],
+                    "description": "Which platform the handle belongs to.",
+                },
+                "handle": {
+                    "type": "string",
+                    "description": "Profile handle without the @ prefix.",
+                },
+            },
+            "required": ["platform", "handle"],
+        },
+    },
+    {
+        "name": "save_interest",
+        "description": (
+            "Save or update one interest for a contact in the interests "
+            "collection. Use for interests discovered from scraped social "
+            "profiles (cite the social evidence) — this feeds the "
+            "intelligence layer, not just the gift list."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "contact_id": {"type": "string", "description": "Contact handle this interest belongs to."},
+                "topic": {"type": "string", "description": "Interest topic, e.g. 'street photography'."},
+                "confidence": {"type": "number", "description": "0-1 confidence based on evidence strength."},
+                "evidence": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Short strings citing the supporting posts/bio.",
+                },
+            },
+            "required": ["contact_id", "topic", "confidence"],
         },
     },
     {
@@ -142,6 +189,86 @@ def run_apify_actor(actor_id: str, run_input: Dict[str, Any],
     return {"items": trimmed, "count": len(trimmed)}
 
 
+def _trim(value: Any, depth: int = 0) -> Any:
+    """
+    Shrink a scraped payload so it fits in a tool result: lists capped at 5,
+    strings at 300 chars, nesting at 3 levels.
+
+    Args:
+        value: Any JSON-shaped value from an actor's dataset.
+        depth: Current recursion depth.
+
+    Returns:
+        Trimmed copy of the value.
+    """
+    if depth >= 3:
+        return "..." if isinstance(value, (dict, list)) else value
+    if isinstance(value, str):
+        return value[:300]
+    if isinstance(value, list):
+        return [_trim(v, depth + 1) for v in value[:5]]
+    if isinstance(value, dict):
+        return {k: _trim(v, depth + 1) for k, v in value.items()}
+    return value
+
+
+def scrape_social_profile(platform: str, handle: str) -> Dict[str, Any]:
+    """
+    Scrape a public social profile through the platform's Apify actor.
+
+    Args:
+        platform: 'instagram', 'tiktok', or 'facebook'.
+        handle: Profile handle without the @ prefix.
+
+    Returns:
+        {"profile": {...}} trimmed scrape result, or {"error": "..."}.
+    """
+    actors = {
+        "instagram": (Config.APIFY_INSTAGRAM_ACTOR,
+                      {"usernames": [handle]}),
+        "tiktok": (Config.APIFY_TIKTOK_ACTOR,
+                   {"profiles": [handle], "resultsPerPage": 5,
+                    "shouldDownloadVideos": False, "shouldDownloadCovers": False}),
+        "facebook": (Config.APIFY_FACEBOOK_ACTOR,
+                     {"startUrls": [{"url": f"https://www.facebook.com/{handle}"}]}),
+    }
+    if platform not in actors:
+        return {"error": f"Unknown platform: {platform}"}
+    actor_id, run_input = actors[platform]
+    result = run_apify_actor(actor_id, run_input, max_items=3)
+    if "error" in result:
+        return result
+    return {"platform": platform, "handle": handle,
+            "profile": _trim(result.get("items", []))}
+
+
+def save_interest(contact_id: str, topic: str, confidence: float,
+                  evidence: Optional[List[str]] = None) -> Dict[str, Any]:
+    """
+    Upsert one interest document discovered from social data.
+
+    Args:
+        contact_id: Contact handle the interest belongs to.
+        topic: Interest topic.
+        confidence: 0-1 confidence.
+        evidence: Supporting strings citing posts/bio.
+
+    Returns:
+        {"saved": True, "_id": str}
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-") or "unknown"
+    doc_id = f"{contact_id}:{slug}"
+    db.collection("interests").replace_one(doc_id, {
+        "contact_id": contact_id,
+        "topic": topic,
+        "confidence": max(0.0, min(1.0, float(confidence))),
+        "evidence": evidence or [],
+        "source": "social",
+        "updated_at": time.time(),
+    })
+    return {"saved": True, "_id": doc_id}
+
+
 def save_content(contact_id: str, topic: str, title: str, summary: str,
                  url: str = "", source: str = "") -> Dict[str, Any]:
     """
@@ -190,6 +317,18 @@ def execute_tool(name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
                 actor_id=tool_input.get("actor_id") or Config.APIFY_SEARCH_ACTOR,
                 run_input=tool_input.get("run_input", {}),
                 max_items=int(tool_input.get("max_items", 10)),
+            )
+        if name == "scrape_social_profile":
+            return scrape_social_profile(
+                platform=tool_input["platform"],
+                handle=tool_input["handle"],
+            )
+        if name == "save_interest":
+            return save_interest(
+                contact_id=tool_input["contact_id"],
+                topic=tool_input["topic"],
+                confidence=tool_input["confidence"],
+                evidence=tool_input.get("evidence"),
             )
         if name == "save_content":
             return save_content(
