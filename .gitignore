@@ -6,6 +6,11 @@
 __pycache__/
 *.pyc
 
+# Webapp (Node)
+node_modules/
+dist/
+.wrangler/
+
 # Local data (contains personal message content — never commit)
 agent/data/
 *.db

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "product": {
+      "type": "string"
+    },
+    "quote": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string"
+    },
+    "date": {
+      "type": "string"
+    },
+    "image_url": {
+      "type": "string"
+    }
+  },
+  "required": [],
+  "name": "Review"
+}
