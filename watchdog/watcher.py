@@ -13,7 +13,7 @@ Usage:
     python watcher.py
 
 Requires:
-    - Agent API running on port 5000
+    - Agent API running on port 5002
     - Full Disk Access granted to Terminal (to read chat.db)
 """
 import logging
@@ -27,7 +27,7 @@ from typing import Any, Dict, List
 import requests
 
 # Configuration
-AGENT_API_URL = os.getenv("AGENT_API_URL", "http://127.0.0.1:5000")
+AGENT_API_URL = os.getenv("AGENT_API_URL", "http://127.0.0.1:5002")
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL", "3"))
 BACKFILL_PER_CONTACT = int(os.getenv("BACKFILL_PER_CONTACT", "200"))
 INGEST_CHUNK_SIZE = int(os.getenv("INGEST_CHUNK_SIZE", "100"))
